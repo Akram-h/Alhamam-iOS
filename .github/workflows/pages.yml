@@ -19,6 +19,30 @@ jobs:
     steps:
       - name: Checkout website
         uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bundle AI model and runtime
+        run: |
+          mkdir -p scripts
+          cat > scripts/bundle-ai.mjs <<'AI_SCRIPT'
+          import fs from 'node:fs/promises';
+          import {execFileSync} from 'node:child_process';
+          import path from 'node:path';
+          await fs.mkdir('www/ai',{recursive:true});
+          execFileSync('npm'+(process.platform==='win32'?'.cmd':''),['pack','onnxruntime-web@1.20.1','--pack-destination','.'],{stdio:'inherit',shell:process.platform==='win32'});
+          execFileSync('tar',['-xf','onnxruntime-web-1.20.1.tgz'],{stdio:'inherit'});
+          for(const f of await fs.readdir('package/dist')) if(/\.(wasm|mjs)$/.test(f)||f==='ort.min.js') await fs.copyFile(path.join('package/dist',f),path.join('www/ai',f));
+          const url='https://huggingface.co/Xenova/modnet/resolve/main/onnx/model.onnx';
+          const r=await fetch(url,{signal:AbortSignal.timeout(180000)});if(!r.ok)throw Error('Model HTTP '+r.status);
+          const b=Buffer.from(await r.arrayBuffer());if(b.length<1000000)throw Error('Invalid model download');await fs.writeFile('www/ai/model.onnx',b);
+          await fs.access('www/ai/ort.min.js');
+          await fs.rm('package',{recursive:true,force:true});await fs.rm('onnxruntime-web-1.20.1.tgz');
+          console.log('Offline AI assets ready',b.length);
+          AI_SCRIPT
+          node scripts/bundle-ai.mjs
+          mv www/ai ./ai
+          rmdir www
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
       - name: Upload static PWA
